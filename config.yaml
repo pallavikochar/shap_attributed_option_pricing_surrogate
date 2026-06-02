@@ -1,0 +1,110 @@
+# ============================================================
+#  SHAP-Attributed Option Pricing Surrogate — Configuration
+# ============================================================
+
+# ── Product terms ────────────────────────────────────────────
+product:
+  n_assets: 3
+  tickers: [AAPL, AMZN, GOOGL]
+  maturity: 2.0          # full product life in years
+  coupon_freq: 0.25      # quarterly observation cadence
+  coupon_rate: 0.08      # 8% p.a. memory coupon
+  autocall_level: 1.0    # 100% of initial spot
+  barrier: 0.5           # 50% European barrier (maturity only)
+  notional: 1.0          # unit notional for clean comparisons
+
+# ── Monte Carlo ───────────────────────────────────────────────
+mc:
+  n_paths_train: 10000        # paths per sample during dataset build
+  n_paths_greeks: 50000       # paths for bump-and-revalue (needs low SE)
+  n_paths_convergence: [1000, 5000, 10000, 25000, 50000, 100000]
+  seed: 42
+
+# ── Input sampling ranges ─────────────────────────────────────
+#  MODELING DECISIONS — documented here, never hardcoded silently.
+#
+#  moneyness (Sᵢ/K):  [0.70, 1.40]  Uniform
+#    Rationale: covers deep-barrier region (0.70 = 30% OTM) through
+#    strong-autocall territory (1.40). ATM=1.0 is the centre. Chosen
+#    to span realistic note lifecycles without extreme extrapolation.
+#
+#  vol:  [0.15, 0.60]  Uniform
+#    Rationale: 15% = low-vol blue-chip floor; 60% = acute stress.
+#    Covers the full implied-vol surface seen in AAPL/AMZN/GOOGL over
+#    2018-2024.
+#
+#  correlation (equicorrelation ρ):  [0.10, 0.95]  Uniform
+#    Modelled as a single equicorrelation parameter ρ so the 3×3
+#    correlation matrix is always PSD (eigenvalues = 1-ρ, 1-ρ, 1+2ρ).
+#    Range avoids near-zero (unrealistic for same-sector tech) and
+#    near-1 (single-asset degenerate).
+#
+#  rate:  [0.02, 0.07]  Uniform
+#    OIS/SOFR range consistent with post-2022 environment.
+#
+#  dividend_yield:  [0.00, 0.03]  Uniform
+#    0% = Amazon/Google style; 3% = mature dividend-payer upper bound.
+#
+#  ttm:  [0.25, 2.00]  Uniform
+#    Quarter-year minimum (one remaining observation) to full 2-year life.
+
+sampling:
+  n_samples: 50000
+  seed: 123
+  moneyness:    {low: 0.70, high: 1.40}
+  vol:          {low: 0.15, high: 0.60}
+  correlation:  {low: 0.10, high: 0.95}
+  rate:         {low: 0.02, high: 0.07}
+  dividend_yield: {low: 0.00, high: 0.03}
+  ttm:          {low: 0.25, high: 2.00}
+
+# ── Dataset I/O ───────────────────────────────────────────────
+data:
+  test_fraction: 0.15
+  val_fraction:  0.05
+  cache_path: data/dataset.npz
+
+  # Stress slices for extrapolation tests
+  stress_deep_barrier:        # moneyness near/below 0.5
+    moneyness_high: 0.60
+  stress_high_correlation:    # ρ near 1
+    correlation_low: 0.85
+
+# ── Surrogate model ───────────────────────────────────────────
+model:
+  hidden_dims: [256, 256, 128, 64]
+  activation: gelu
+  dropout: 0.0
+  lr: 0.001
+  lr_scheduler: cosine     # CosineAnnealingLR
+  batch_size: 1024
+  epochs: 150
+  patience: 20             # early-stopping patience
+  seed: 456
+  checkpoint_path: data/model_checkpoint.pt
+
+# ── SHAP ─────────────────────────────────────────────────────
+#  Method: DeepSHAP (gradient-based, exact for linear layers, fast
+#  on PyTorch). KernelSHAP is model-agnostic but ~100x slower and
+#  introduces additional MC noise. DeepSHAP is the right tool when
+#  the surrogate is a differentiable NN.
+shap:
+  method: deep
+  n_background: 500        # background reference set size
+  n_explain: 2000          # test-set points to explain
+  output_path: data/shap_values.npz
+
+# ── Greek computation ─────────────────────────────────────────
+greeks:
+  n_samples: 300           # points to compute Greeks at
+  bump_rel: 0.01           # 1% relative bump for spot & vol
+  bump_corr: 0.05          # absolute bump for equicorrelation
+  bump_rate: 0.0001        # 1 bp for rate / dividend yield
+  bump_ttm: 0.003968       # ≈ 1 trading day (1/252 years)
+  seed: 789
+  output_path: data/greeks.npz
+
+# ── Validation output ─────────────────────────────────────────
+validate:
+  output_dir: data/plots/
+  spearman_output: data/validation_results.json
